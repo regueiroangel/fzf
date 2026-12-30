@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/junegunn/fzf/src/util"
 )
@@ -312,4 +314,50 @@ func equalInts(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+func TestFuzzyMatchV2CaseInsensitiveNonUpperRunes(t *testing.T) {
+	// Titlecase letters (Lt), uppercase Roman numerals (Nl), and circled capitals (So)
+	// have lowercase mappings even though unicode.IsUpper returns false for them.
+	cases := []struct {
+		input   string
+		pattern string
+	}{
+		{"ǅungla", "ǆ"},
+		{"ᾈδης", "ᾀ"},
+		{"Chapter Ⅳ", "ⅳ"},
+		{"Item Ⓐ", "ⓐ"},
+	}
+	for _, tc := range cases {
+		chars := util.ToChars([]byte(tc.input))
+		pat := []rune(tc.pattern)
+		for _, normalize := range []bool{false, true} {
+			r1, _ := FuzzyMatchV1(false, normalize, true, &chars, pat, false, nil)
+			r2, _ := FuzzyMatchV2(false, normalize, true, &chars, pat, false, nil)
+			if r1.Start < 0 || r2.Start < 0 {
+				t.Fatalf("expected match for input=%q pat=%q normalize=%v: V1=%+v V2=%+v",
+					tc.input, tc.pattern, normalize, r1, r2)
+			}
+		}
+	}
+
+	// Exhaustively verify FuzzyMatchV2 agrees with FuzzyMatchV1 for all non-ASCII
+	// runes that change under unicode.To(unicode.LowerCase, r).
+	for r := rune(utf8.RuneSelf); r <= unicode.MaxRune; r++ {
+		if !utf8.ValidRune(r) {
+			continue
+		}
+		lo := unicode.To(unicode.LowerCase, r)
+		if lo == r {
+			continue
+		}
+		chars := util.ToChars([]byte("a" + string(r) + "b"))
+		pat := []rune{'a', lo, 'b'}
+		r1, _ := FuzzyMatchV1(false, false, true, &chars, pat, false, nil)
+		r2, _ := FuzzyMatchV2(false, false, true, &chars, pat, false, nil)
+		if (r1.Start >= 0) != (r2.Start >= 0) {
+			t.Fatalf("V1/V2 mismatch for U+%04X (%c) -> U+%04X (%c): V1=%+v V2=%+v",
+				r, r, lo, lo, r1, r2)
+		}
+	}
 }
